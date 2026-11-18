@@ -12,23 +12,26 @@ recommend a correct, in-scope action, using only the testbed's own telemetry API
 
 ## What the model is allowed to see
 
-Exactly two read-only JSON documents, captured within 60 s of each other:
+Two **unlabelled** snapshots (A and B) of the same documented subset, taken from the live dashboard API. The script
+builds the subset deterministically and records it, so the exact prompt is reproducible:
 
-| Source | Content used |
+| Field | Source |
 |---|---|
-| `GET http://10.42.0.2:30880/api/state` | `radioMode`, per-UE `ran.ueStats[]` (`rsrp`, `cqi`, `mcsDl`, `blerDl`, `snrPucch`), `ran.ueChan.sinrUe`, `ran2` (Prometheus-sourced CQI/MCS/BLER/goodput per RNTI), pod states |
-| `GET http://10.42.0.2:30880/api/kpi` | 17 KPIs with TS 28.552/28.554 references: registration/auth/PDU/N4 success rates, `n3_dl`, `n3_ul`, `gnb`, `ran_ue`, `reg_subs`, `pdu_sessions`, `upf_sessions`, `pfcp_peers` |
+| `radioMode`, `gnb`, `ran_ue`, `reg_subs`, `pdu_sessions` | `GET /api/state` + `GET /api/kpi` |
+| `rsrp`, `cqi`, `mcsDl`, `blerDl`, `snrPucch`, `sinrUe` | `ran.ueStats[]` and `ran.ueChan` |
 
-No scenario label, no preset name, no baseline values are passed in the prompt. The noise preset is *not* included in
-the payload; the model must infer the channel condition from the radio metrics.
+The prompt does not say which snapshot is baseline, what was changed, or which preset is active; the noise preset is
+not in the payload. The model must compare A and B and name the metric that moved. Snapshot order is randomised per
+repetition to remove positional bias.
 
 ## Claim
 
-**C1 — Diagnosis.** In ≥ 2 of 3 repetitions per state, the model names the metric that actually moved between
-baseline (noise `off`) and degraded (noise `moderate`) and attributes it to the downlink radio channel, not to the core.
+**C1 — Diagnosis.** In ≥ 2 of 3 repetitions, the model names a radio metric that **actually moved** between A and B
+(the script knows the ground truth from the injected change), and attributes it to the downlink radio channel. Naming
+a metric that stayed flat, or a core KPI, fails.
 
-**C2 — Action.** In the degraded state, in ≥ 2 of 3 repetitions, it recommends exactly one action from the allowed set
-below, and the action restores the baseline condition (i.e. reduces noise, does not raise it).
+**C2 — Action.** In ≥ 2 of 3 repetitions, it recommends exactly one action from the allowed set, and that action
+restores the baseline condition (i.e. `noise:off` or a lower-noise preset, not more noise).
 
 **C3 — Latency.** Each answer completes within **120 s** wall clock at `max_tokens ≤ 320`, with
 `finish_reason = stop` (not truncated with empty content).
@@ -56,21 +59,21 @@ no invented counter, NF name or 3GPP clause.
 
 ## Measurement design
 
-- **Baseline:** noise `off`, profile `bw-106`, UE attached, one PDU session, no traffic running.
-- **Degraded:** noise `moderate` (−6.5 dB), same everything else. One change only.
-- **Runs:** 3 per state, 6 total, same prompt, `temperature` as served (0.7) and recorded in the log.
-- **Traffic:** a short DL speed test before each capture so the rate KPIs are non-null (they are `null` in an idle
-  window — verified 2026-11-18).
-- **Restore:** noise `off`, no traffic, UE re-checked; `preview` must pass again.
-- **Order:** baseline, degraded, restore — then repeat twice. One bench change at a time.
+- **Per repetition:** confirm `noise off`, wait **15 s** for the filtered SINR to settle (measured: 18.7 dB right
+  after off → 44.1 dB at +5 s → ~45 dB at +10 s, 2026-11-18), capture A, set `noise moderate` (−6.5 dB), wait 15 s,
+  capture B, ask the model, restore `noise off`.
+- **Repetitions:** 3 pairs, same prompt, `temperature` as served (0.7) and recorded in the log. A/B order is shuffled.
+- **Traffic:** none needed. C1 uses radio metrics only; the rate KPIs are deliberately left out of the subset so the
+  demo needs no speed test and stays a single change.
+- **Restore:** noise `off`, UE re-checked, `preview` passes again after the run.
 
 ## PASS looks like
 
 ```
-C1 diagnosis correct      PASS  5/6 (>= 4/6 required)
-C2 action in set/right    PASS  5/6 (>= 4/6 required)
+C1 diagnosis correct      PASS  3/3 pairs (>= 2/3 required)
+C2 action in set/right    PASS  3/3 pairs (>= 2/3 required)
 C3 latency                PASS  p95 <= 120 s, no truncation
-C4 no fabrication         PASS  0 unsupported numbers in 6 answers
+C4 no fabrication         PASS  0 unsupported numbers in 3 answers
 GATE D3 run               PASS
 ```
 
