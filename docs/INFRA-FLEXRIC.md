@@ -53,6 +53,27 @@ cd ~/R-D-Testbed/flexric/build/examples/ric
 4. **Integrate with existing lab** (OAI gNB, Open5GS core)
 5. **Alternative**: Fix Jetson build or use Docker container
 
+## Dashboard Integration
+
+FlexRIC status is accessible via:
+
+- **Endpoint**: `GET http://10.42.0.2:30880/api/flexric`
+- **Response**: JSON with `ric_status`, `ric_pids`, `config`, `e2_connections`, `xapps`
+- **Also available**: Embedded in `/api/state` under `flexric` key
+
+Example response:
+```json
+{
+  "ric_status": "stopped",
+  "ric_pids": [],
+  "config": "/usr/local/etc/flexric/flexric.conf",
+  "config_available": true,
+  "e2_connections": [],
+  "xapps": [],
+  "timestamp": "2026-11-20T08:05:05Z"
+}
+```
+
 ## References
 
 - FlexRIC: https://github.com/duranta-project/flexric
