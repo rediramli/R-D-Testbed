@@ -5,9 +5,10 @@
 
 ## Installation Summary
 
-FlexRIC (Near-RT RIC) has been cloned and partially built:
+### REDLAB (10.42.0.1)
+FlexRIC has been cloned and partially built:
 
-- **Repository**: `~/R-D-Testbed/flexric` (git clone from duranta-project/flexric)
+- **Repository**: `~/R-D-Testbed/flexric`
 - **Build directory**: `~/R-D-Testbed/flexric/build`
 - **nearRT-RIC binary**: `~/R-D-Testbed/flexric/build/examples/ric/nearRT-RIC`
 - **Service models installed**: `/usr/local/lib/flexric/`
@@ -16,17 +17,25 @@ FlexRIC (Near-RT RIC) has been cloned and partially built:
   - `libgtp_sm.so`, `libmac_sm.so`, `libpdcp_sm.so`, etc.
 - **Config**: `~/R-D-Testbed/flexric/flexric.conf`
 
+### Jetson Orin NX (10.42.0.3)
+Attempted installation on Jetson (for GPU-accelerated xApp inference):
+
+- **Repository**: `~/flexric` (cloned)
+- **Build status**: ⚠️ CMake errors — libconfig detection failing
+- **Issue**: CMake cannot find libconfig despite it being installed
+- **Workaround**: Manual patching of CMakeLists.txt attempted but incomplete
+
 ## Status
 
-| Item | Status |
-|------|--------|
-| Clone and build | ✅ 31% complete |
-| Service models installed | ✅ E2SM-KPM, E2SM-RC, etc. |
-| nearRT-RIC binary | ✅ Built at `build/examples/ric/nearRT-RIC` |
-| nearRT-RIC runtime | ⚠️ Needs E2 agent connection |
-| F1AP ASN.1 compilation | ⚠️ Failed (not critical) |
+| Item | REDLAB | Jetson |
+|------|--------|--------|
+| Clone | ✅ | ✅ |
+| Build | ✅ 31% | ⚠️ CMake errors |
+| Service models | ✅ installed | ❌ not built |
+| nearRT-RIC binary | ✅ | ❌ |
+| Runtime | ⚠️ Needs E2 agent | ❌ |
 
-## nearRT-RIC Usage
+## nearRT-RIC Usage (REDLAB)
 
 ```bash
 cd ~/R-D-Testbed/flexric/build/examples/ric
@@ -38,10 +47,11 @@ cd ~/R-D-Testbed/flexric/build/examples/ric
 
 ## Next Steps for EXP-12
 
-1. **Connect nearRT-RIC to an E2 agent** (O-DU emulator)
+1. **Connect nearRT-RIC to an E2 agent** (O-DU emulator or OAI gNB with E2 support)
 2. **Configure xApp deployment** (C/C++ or Python xApps)
 3. **Test E2 interface** with O-RAN RAN
 4. **Integrate with existing lab** (OAI gNB, Open5GS core)
+5. **Alternative**: Fix Jetson build or use Docker container
 
 ## References
 
