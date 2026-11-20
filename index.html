@@ -1108,6 +1108,12 @@ function render(data) {
     const off = !p && tg2 && tg2.want === 0;
     part(`${n.label}: ${p ? WORDS[p.state] : (off ? "off" : "not deployed")}`, ok ? "ok" : (p ? "mid" : (off ? "" : "bad")));
   }
+  // FlexRIC / Near-RT RIC status
+  if (data.flexric && data.flexric.ric_status) {
+    const ricStatus = data.flexric.ric_status;
+    const ricClass = ricStatus === "running" ? "ok" : ricStatus === "stopped" ? "mid" : "bad";
+    part(`Near-RT RIC: ${ricStatus}`, ricClass);
+  }
   const u = document.createElement("span");
   u.className = "updated"; u.id = "updated";
   u.dataset.t = Date.parse(data.time);
