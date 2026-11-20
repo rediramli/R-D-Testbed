@@ -275,6 +275,7 @@ class State:
                 out["errors"][name] = describe_error(e)
         out["ran"] = self._ran_metrics(out["pods"])
         out["controls"] = self._controls()
+        out["flexric"] = get_flexric_status()
         return out
 
     def _controls(self):
@@ -346,6 +347,40 @@ def describe_error(e):
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def get_flexric_status():
+    """Get FlexRIC / Near-RT RIC status."""
+    import subprocess
+    import os
+    try:
+        # Check if nearRT-RIC process is running on this host
+        result = subprocess.run(
+            ["pgrep", "-f", "nearRT-RIC"],
+            capture_output=True, text=True, timeout=5
+        )
+        ric_running = result.returncode == 0 and result.stdout.strip()
+        
+        # Try to read config if available
+        config_path = os.environ.get("FLEXRIC_CONF", "/usr/local/etc/flexric/flexric.conf")
+        config_content = "N/A"
+        try:
+            with open(config_path) as f:
+                config_content = "exists"
+        except:
+            pass
+        
+        return {
+            "ric_status": "running" if ric_running else "stopped",
+            "ric_pids": ric_running.split() if ric_running else [],
+            "config": config_path,
+            "config_available": config_content != "N/A",
+            "e2_connections": [],  # Would need E2 agent integration
+            "xapps": [],  # Would need xApp database query
+            "timestamp": now_iso()
+        }
+    except Exception as e:
+        return {"error": str(e), "ric_status": "unknown"}
 
 
 def mock_state():
@@ -1855,6 +1890,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, f.read(), "text/html; charset=utf-8")
         if url.path == "/api/state":
             return self.send(200, json.dumps(STATE.snapshot()), "application/json")
+        if url.path == "/api/flexric":
+            return self.send(200, json.dumps(get_flexric_status()), "application/json")
         if url.path == "/api/logs":
             cluster = (q.get("cluster") or [""])[0]
             pod = (q.get("pod") or [""])[0]
