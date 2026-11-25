@@ -90,6 +90,23 @@ def call_telecomgpt(prompt, max_tokens=200, temperature=0.1,
     return r.json()
 ```
 
+## After a bench restart
+
+Two things can make D3 look broken even when the model is fine:
+
+1. **The RAN deployments stay at 0 replicas** (they keep the state they had before the reboot). Bring them back in order:
+   ```bash
+   k3s kubectl scale deploy/oai-gnb --replicas=1
+   k3s kubectl rollout status deploy/oai-gnb --timeout=120s
+   k3s kubectl scale deploy/oai-nr-ue --replicas=1
+   # wait for the tunnel
+   ip -4 -br addr show oaitun_ue1
+   ```
+2. **The preferred LLM host is offline** (no DHCP lease, no ARP answer). The script falls back to the Jetson
+   automatically; to confirm, run `MODE=preview` and look for the `info backend ...` line.
+
+A healthy preview ends with `== preview OK` and eight PASS lines.
+
 ## References
 
 - Primary model: KU-DFI/TelecomGPT-R1 (GGUF, llama.cpp)
