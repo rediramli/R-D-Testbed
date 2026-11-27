@@ -10,24 +10,17 @@
 #   MODE=restore  noise back to off and verify; no run
 #   MODE=check    re-assert the last run's gate from its results folder
 # Options: REPS=3 SETTLE=15 BSETTLE=15 MAXTOK=600 DEG_DB=-6.5 MODEL="TelecomGPT-R1 Q4_K_M" LLM=http://10.42.0.153:8080
-# Backend: LLM/MODEL unset -> probe the preferred llama.cpp host (10.42.0.153:8080) and fall back to the
-# Jetson's Ollama (10.42.0.3:11434, model telecomgpt-r1:q3_k_m) when that host is offline.
+# Backend: LLM/MODEL unset -> infra/exp/llm-endpoint.sh probes the known llama.cpp hosts (10.42.0.153,
+# 10.42.0.92), then the Jetson Ollama (10.42.0.3:11434), then scans the bench LAN for :8080.
 # Safety: rfsim only; the only bench change is the DL noise preset, restored to off on exit and after every pair.
 set -u
 MODE=${MODE:-preview}; REPS=${REPS:-3}; SETTLE=${SETTLE:-15}; BSETTLE=${BSETTLE:-15}; MAXTOK=${MAXTOK:-600}; DEG_DB=${DEG_DB:--6.5}
 LLM=${LLM:-}; MODEL=${MODEL:-}
 if [ -z "$LLM" ]; then
-  if [ "$(curl -s -m 4 -o /dev/null -w '%{http_code}' http://10.42.0.153:8080/v1/models 2>/dev/null)" = 200 ]; then
-    LLM=http://10.42.0.153:8080; MODEL=${MODEL:-"TelecomGPT-R1 Q4_K_M"}
-  elif [ "$(curl -s -m 6 -o /dev/null -w '%{http_code}' http://10.42.0.3:11434/v1/models 2>/dev/null)" = 200 ]; then
-    LLM=http://10.42.0.3:11434; MODEL=${MODEL:-"telecomgpt-r1:q3_k_m"}
-    echo "  info  backend 10.42.0.153:8080 offline; using Jetson Ollama at $LLM"
-  else
-    LLM=http://10.42.0.153:8080; MODEL=${MODEL:-"TelecomGPT-R1 Q4_K_M"}
-  fi
-else
-  MODEL=${MODEL:-"TelecomGPT-R1 Q4_K_M"}
+  { read -r LLM; read -r MODEL; } < <(bash "$(cd "$(dirname "$0")" && pwd)/llm-endpoint.sh")
+  [ "$LLM" = "http://10.42.0.3:11434" ] && echo "  info  llama.cpp hosts offline; using Jetson Ollama at $LLM"
 fi
+MODEL=${MODEL:-"TelecomGPT-R1 Q4_K_M"}
 URL=${URL:-http://10.42.0.2:30880}; RELAY=${RELAY:-http://10.42.0.1:8092}
 DIR=$(cd "$(dirname "$0")" && pwd); REPO=$(cd "$DIR/../.." && pwd); EVAL="$DIR/d3-llm-eval.py"
 KC="k3s kubectl"; F=0; TOKEN=""; ok(){ echo "  PASS  $1"; }; bad(){ echo "  FAIL  $1"; F=$((F+1)); }

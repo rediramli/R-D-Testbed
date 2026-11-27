@@ -1,28 +1,70 @@
 # TelecomGPT Inference Server
 
-**Date**: 2026-11-23 (updated 2026-11-25)  
-**Status**: ⚠️ Primary host offline — Jetson Ollama fallback in use
+**Date**: 2026-11-23 (updated 2026-11-27)  
+**Status**: ✅ Online on vigneshPC — DHCP address changed to `10.42.0.92`
 
 ## Backends
 
 | Role | Host | Port | Runtime | Model | Status |
 |------|------|------|---------|-------|--------|
-| Primary | 10.42.0.153 | 8080 | llama.cpp | TelecomGPT-R1 Q4_K_M | **offline since 2026-11-25** (host not on bench LAN; ARP fails, no host answers 8080 in a full 10.42.0.0/24 scan) |
+| Primary | 10.42.0.92 (`vigneshPC`) | 8080 | llama.cpp | TelecomGPT-R1 Q4_K_M | ✅ up (was `10.42.0.153` until 2026-11-27) |
 | Fallback | 10.42.0.3 (Jetson Orin NX) | 11434 | Ollama | telecomgpt-r1:q3_k_m | ✅ up (13.3 GB, listens on `*:11434`) |
 
-### Why the primary is offline
-On 2026-11-25 REDLAB was restarted; the bench LAN itself is healthy (`10.42.0.1/24` up, `.2`, `.3`, `.79` reachable).
-The llama.cpp host `10.42.0.153` does not answer ARP and no host on the bench LAN exposes port 8080, so the machine is
-powered off, disconnected, or took a different DHCP address. Check the machine and its cable/switch port; once it is back,
-tooling picks it up automatically (see below).
+### The address moves after a reboot
+`vigneshPC` is a DHCP client of REDLAB's shared-mode dnsmasq (`10.42.0.10–254`, 1 h lease). After a restart it can
+come back on a different address: on 2026-11-21 it was `10.42.0.153`, on 2026-11-27 it was `10.42.0.92`. That is why
+OpenCode lost the provider: its `baseURL` still pointed at the old IP.
+
+Find the current address and name:
+
+```bash
+journalctl --since "-3 days" | grep "DHCPACK(enp128s31f6)" | tail
+# -> DHCPACK(enp128s31f6) 10.42.0.92 9c:69:d3:bf:5b:08 vigneshPC
+nslookup vigneshpc 10.42.0.1      # dnsmasq resolves the lease name
+```
+
+### Make the address stable (one-time, needs sudo)
+
+Reserve the address for the machine's MAC (currently `9c:69:d3:bf:5b:08`):
+
+```bash
+sudo mkdir -p /etc/NetworkManager/dnsmasq-shared.d
+echo 'dhcp-host=9c:69:d3:bf:5b:08,vigneshpc,10.42.0.92' | \
+  sudo tee /etc/NetworkManager/dnsmasq-shared.d/vigneshpc.conf
+sudo systemctl reload NetworkManager     # or: nmcli connection down/up "Wired connection 1"
+```
+
+dnsmasq runs with `--conf-dir=/etc/NetworkManager/dnsmasq-shared.d`, so the file is picked up on the next reload.
+Keep the address in the file equal to the one in the OpenCode config and in `infra/exp/llm-endpoint.sh`.
+
+## OpenCode provider
+
+`~/.config/opencode/opencode.jsonc` defines the provider:
+
+```jsonc
+"telecomgpt": {
+  "package": "@opencode/ai/providers/openai-compatible",
+  "settings": { "baseURL": "http://10.42.0.92:8080/v1", "headerTimeout": 300000 },
+  "body": { "chat_template_kwargs": { "enable_thinking": false } },
+  "models": { "r1": { "modelID": "KU-DFI/TelecomGPT-R1", "name": "TelecomGPT-R1 Q8_0" } }
+}
+```
+
+Update `baseURL` whenever the DHCP address changes, then restart the OpenCode session.
 
 ## Automatic backend selection
 
-`infra/exp/exp03-llm-edge.sh` no longer hardcodes one host. With `LLM`/`MODEL` unset it probes:
+`infra/exp/exp03-llm-edge.sh` does not hardcode one host. It calls `infra/exp/llm-endpoint.sh`, which resolves the
+backend in this order:
 
-1. `http://10.42.0.153:8080/v1/models` → uses `TelecomGPT-R1 Q4_K_M` if HTTP 200;
-2. otherwise `http://10.42.0.3:11434/v1/models` → uses `telecomgpt-r1:q3_k_m` (Jetson Ollama);
-3. otherwise falls back to the preferred host so the precondition check reports it.
+1. `LLM`/`MODEL` from the environment, when set;
+2. known llama.cpp hosts `10.42.0.153:8080` and `10.42.0.92:8080`;
+3. Jetson Ollama `10.42.0.3:11434` (`telecomgpt-r1:q3_k_m`);
+4. a `nmap` scan of `10.42.0.0/24` for any host that answers `/v1/models` on 8080.
+
+```bash
+bash infra/exp/llm-endpoint.sh     # line 1: base URL, line 2: model id
+```
 
 Override explicitly when needed:
 
@@ -63,7 +105,7 @@ Ollama additionally offers its native API at `/api/generate` and `/api/version`.
 The Jetson is usable for batch/async D3 runs but slower than the offline llama.cpp host. With `MAXTOK=600` a D3 answer can
 exceed the 120 s C3 latency limit; keep `MAXTOK` low (150–250) when running on the fallback.
 
-## Primary host details (10.42.0.153, when online)
+## Primary host details (vigneshPC, 10.42.0.92)
 
 | Attribute | Value |
 |-----------|-------|
@@ -102,8 +144,10 @@ Two things can make D3 look broken even when the model is fine:
    # wait for the tunnel
    ip -4 -br addr show oaitun_ue1
    ```
-2. **The preferred LLM host is offline** (no DHCP lease, no ARP answer). The script falls back to the Jetson
-   automatically; to confirm, run `MODE=preview` and look for the `info backend ...` line.
+2. **The LLM host came back on a different DHCP address** (or is still booting). `infra/exp/llm-endpoint.sh`
+   probes the known addresses, then the Jetson, then scans the LAN; confirm with `MODE=preview` and look for the
+   `info ...` line. If OpenCode itself lost the provider, update `baseURL` in `~/.config/opencode/opencode.jsonc`
+   (or set the DHCP reservation above so the address never changes).
 
 A healthy preview ends with `== preview OK` and eight PASS lines.
 
