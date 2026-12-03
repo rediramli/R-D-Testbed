@@ -45,7 +45,7 @@ UDP UL), [bench-grid-ra-20261103T063206Z](data/bench-grid-ra-20261103T063206Z) (
 | Idle cell | SSB in slot 0 every 20 ms on PRB 43-62, symbols 8-11 (table below); CSI-RS across PRB 0-105 on symbol 13, 11 dB weaker. Slot 1: PDCCH (symbol 0) and SIB1 PDSCH (symbols 2-11) on PRB 29-68. Most DL slots empty |
 | UDP DL | PDSCH on PRB 0-105, symbols 0-13 in DL slots, symbols 0-5 in the mixed slot; MCS 26-28, TBS 9737-10497 bytes per slot |
 | UDP UL | PUSCH on PRB 0-105, symbols 0-12 in UL slot 8, matching the label `rb=[0,105] sym=[0,12]`; symbol 13 left for PUCCH/SRS |
-| UL slot without PUSCH | one symbol (13) occupied across the carrier (hypothesis: SRS) |
+| UL slot without PUSCH | symbol 13 only: PUCCH format 2 (CSI report) on PRB 0-7 every 8th frame, PUCCH format 0 (HARQ-ACK/SR) on PRB 8 + UE index; no SRS (Finding 9) |
 
 The SSB as the grid shows it (slot 144.0, idle), the textbook structure of TS 38.211 Section 7.4.3.1:
 
@@ -91,6 +91,14 @@ Msg4, and later SR and CSI once the UE is connected.
    exactly the predicted block (symbols 9-11 here).
 8. **One client only.** The tracer accepts one client at a time; three modes run in parallel failed with
    `Connection refused` and restarted the UE under each other. Run one mode at a time.
+9. **UL symbol 13 is PUCCH, not SRS** (checked 2026-12-03 from the 2026-11-03 captures with
+   `infra/exp/exp01b-ul-sym13.py`). The first reading ("symbol 13 across the carrier") counted every PRB within 60 dB
+   of the strongest one, which includes the 2-9 dB leakage. Within 20 dB, symbol 13 holds about 54 dB on PRB 0-7 only
+   (44 slots, all in frames with frame % 8 = 0, i.e. every 80 ms) or on one PRB, 8 or 9 (301 slots). That is the OAI
+   2026.w40 PUCCH layout (`nr_radio_config.c`, one antenna port, 16 UEs maximum): format 2 for CSI reports on PRB 0-7,
+   symbol 13; format 0 for HARQ-ACK and SR on PRB 8 + UE index, symbol 13 (PRB 9 in the run where the UE had index 1).
+   SRS is not configured: `do_SRS` is not set in `gnb.yaml` and its default is `none` (`gnb_paramdef.h`). The grid in
+   the JSON is `db[PRB][symbol]` (nrb x 14). 4 slots show symbol 13 energy across PRB 0-105 (not explained yet).
 
 ## G2: grid relay and dashboard API
 `grid-relay.py` runs on REDLAB (Deployment `grid-relay` in `fct-dash`, host network, `infra/dash/grid-ran.yaml`). It is
@@ -131,6 +139,6 @@ Install on the bench (once): `sudo MODE=apply bash infra/dash/dash.sh` (page, AP
 ## Open
 - G4 (training module [Module 1b](../training/MOD-01b-resource-grid.md) with exercises) is written; review and teaching
   feedback pending.
-- Verify the SRS hypothesis for UL symbol 13 from the gNB configuration.
+- SRS on the grid: needs `do_SRS: periodic` in `gnb.yaml` (a gNB restart); then symbol 13 should also show SRS.
 - One capture (run 063157Z) had a `GNB_PHY_MIB` label in slot 656.0 whose grid held only CSI-RS; the SSB was in 658.0.
   Find out whether the MIB event and the DL grid can refer to different slots.
