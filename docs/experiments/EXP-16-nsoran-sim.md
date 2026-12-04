@@ -78,13 +78,44 @@ every E2 node was subscribed and at least one handover and one switch-off were s
 |---|---|---|
 | [20261203T104701Z](data/nsoran-es-20261203T104701Z/) | 20 s, 0.1 s | Closed loop: 5 E2 setups, 5 KPM subscriptions; UE 6 handed from cell 2 (SINR 6 dB) to cell 3 (5 dB; cell 5 at -6 dB not chosen); cell 2 switched off; 6 CONTROL ACKs. Stopped at 240 s wall before the simulation ended. Run with the earlier script, whose cleanup left the xApp running (fixed: PID-based cleanup) |
 | [20261204T033621Z](data/nsoran-es-20261204T033621Z/) | 20 s, 0.5 s | **PASS** with `exp16-nsoran-es.sh`: 5 E2 setups, 5 subscriptions, 1 handover, 1 switch-off, 6 CONTROL ACKs. Still stopped at 300 s wall before the simulation ended. The xApp ignores SIGTERM and is stopped by the script's SIGKILL; no process left |
+| 20261204T044109Z (on vigneshPC) | 5 s, 0.1 s | **PASS**, first run with its own directory: ns-3 finished 5 s in 405 s wall (81x slower than real time). UE 6 handed to cell 3 at 1.62 s, cell 2 off at 1.70 s. The mock data of the dashboard page |
+
+## Dashboard page
+Experiments, 16 on the dashboard shows a run live or replays a finished one:
+
+- a map of the cells (switched-off cells dashed) and the UEs in the colour of their serving cell;
+- what the xApp did, on the simulated time axis: E2 setup, KPM subscriptions, its decisions, the RC controls, the ACKs,
+  and from ns-3 the completed handover and the cell switch-off;
+- per cell at the time shown: state, UEs, DL PRB use, DL throughput (PDCP PDU volume per report, read as bytes),
+  power from the scenario's energy model; charts of these over time and the UEs' serving SINR;
+- Start/Stop of fixed presets (`es-5s`, `es-10s`) for the lecturer (admin password), one run at a time.
+
+How it is connected: [`sim-relay.py`](../../sim-relay.py) runs on vigneshPC as user `fssd` (10.42.0.92:8095, clients
+10.42.0.2 and 10.42.0.1 only; start/stop need a token, `~/ric-taap/run/relay.token`, mode 600, copied into the core
+Secret `fct-dash-sim`). It reads each run directory incrementally and stamps the xApp and RIC log lines with the
+simulated time when they appear (the logs have no time of their own), in `events.jsonl` of the run; a run it did not
+watch shows those events without a time. `app.py` passes `/api/sim/*` through to it.
+
+```bash
+MODE=apply bash infra/dash/sim.sh          # relay, token, core Secret (no sudo)
+sudo MODE=apply bash infra/dash/dash.sh    # the page (app.py, index.html) and the Secret mount
+MODE=check bash infra/dash/sim.sh
+```
+
+The relay is a user process and does not survive a reboot of vigneshPC: `MODE=apply bash infra/dash/sim.sh` again.
+Each run directory keeps about 20 MB (the per-packet traces the page does not read are deleted); the newest 20 runs
+are kept. Without the relay, `MOCK=1 python3 app.py` replays run 20261204T044109Z from
+`docs/experiments/data/nsoran-es-dashboard.json`.
 
 ## Findings
 1. **The loop KPM -> xApp decision -> RC control works end to end** with a real FlexRIC and a real xApp; only the RAN
    is simulated. This is the same loop the bench xApps will use.
 2. **Slower than real time.** 20 simulated seconds take more than 240 s with reports every 0.1 s, and still more
    than 300 s with 0.5 s, so the report period is not the main cost. Next: measure where ns-3 spends the time
-   (UE count, logging to `ns3.log`, about 760 kB per run) before long runs.
+   (UE count, logging to `ns3.log`, about 760 kB per run) before long runs. A finished 5 s run took 405 s: about
+   80 s of wall time per simulated second.
+4. **The decision time varies.** The handover and switch-off came at 3.2 s of sim time in the first run and at
+   1.6-1.7 s in run 20261204T044109Z, with the same settings.
 3. **Two RICs.** The simulator needs FlexRIC with E2AP v1; the bench runs E2AP v3. An xApp moved from the simulator
    to the bench has to be rebuilt against the bench FlexRIC, and the KPM measurement names and RC control styles
    checked against what the OAI E2 agent offers.

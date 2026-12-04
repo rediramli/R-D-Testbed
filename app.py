@@ -1812,6 +1812,80 @@ class Grid:
 GRID = Grid()
 
 
+# ---- Experiment 16: simulated RAN (ns-O-RAN + FlexRIC) through the sim relay on the GPU PC --------------------------
+SIM_URL = os.environ.get("SIM_URL", "http://10.42.0.92:8095").rstrip("/")
+SIM_TOKEN_FILE = os.environ.get("SIM_TOKEN_FILE", "/etc/fct-dash/sim/token")
+SIM_ID_RE = re.compile(r"^\d{8}T\d{6}Z$")
+# Mock mode replays one recorded run from the repository (sim-relay.py output saved as JSON).
+SIM_MOCK = os.environ.get("SIM_MOCK", "docs/experiments/data/nsoran-es-dashboard.json")
+
+
+class Sim:
+    """Start/stop fixed simulation presets and read runs (cells, UEs, xApp events) from the sim relay."""
+
+    def relay(self, path, body=None, timeout=3.0):
+        req = urllib.request.Request(SIM_URL + path)
+        if body is not None:
+            with open(SIM_TOKEN_FILE) as f:
+                token = f.read().strip()
+            req = urllib.request.Request(SIM_URL + path, data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json", "X-Relay-Token": token})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+
+    def mock(self):
+        with open(os.path.join(HERE, SIM_MOCK)) as f:
+            return json.load(f)
+
+    def status(self):
+        if MOCK:
+            m = self.mock()["meta"]
+            return {"available": True, "mock": True, "active": None, "latest": m,
+                    "presets": {"es-5s": "Energy saving, 5 s simulated (about 7 min)"}}
+        if not os.path.exists(SIM_TOKEN_FILE):
+            return {"available": False, "reason": "Sim relay token not installed (MODE=apply bash infra/dash/sim.sh)"}
+        try:
+            d = self.relay("/sim/status", timeout=2)
+        except Exception as e:
+            return {"available": False, "reason": "Sim relay (GPU PC): " + describe_error(e)}
+        d["available"] = True
+        return d
+
+    def runs(self):
+        if MOCK:
+            return {"runs": [self.mock()["meta"]]}
+        return self.relay("/sim/runs", timeout=3)
+
+    def run(self, rid):
+        if MOCK:
+            return self.mock()
+        return self.relay("/sim/run?id=" + rid, timeout=10)
+
+    def act(self, action, preset):
+        """action start | stop. Returns (ok, message)."""
+        if action not in ("start", "stop"):
+            raise ValueError("unknown sim action")
+        if MOCK:
+            return False, "Mock mode: the recorded run is shown; nothing is started."
+        try:
+            d = self.relay("/sim/" + action, {"preset": str(preset)} if action == "start" else {}, timeout=10)
+        except urllib.error.HTTPError as e:
+            try:
+                why = json.loads(e.read()).get("error")
+            except Exception:
+                why = None
+            return False, {401: "Sim relay refused the dashboard token.", 403: "Sim relay does not accept this host."}.get(
+                e.code, f"Sim relay: {why or e.code}")
+        except OSError as e:
+            return False, "Sim relay not reachable: " + describe_error(e)
+        if action == "stop":
+            return True, "Stopping the run; the processes are gone within a few seconds."
+        return True, f"Run {d.get('id') or ''} started. The first E2 messages come after about 10 s, the xApp's first decision after about 2-5 min."
+
+
+SIM = Sim()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "fct-dash/0.3"
 
@@ -1829,7 +1903,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urllib.parse.urlparse(self.path)
-        if url.path not in ("/api/control", "/api/exp", "/api/grid"):
+        if url.path not in ("/api/control", "/api/exp", "/api/grid", "/api/sim"):
             return self.send(404, "Not found", "text/plain")
         try:
             length = min(int(self.headers.get("Content-Length") or 0), 4096)
@@ -1847,6 +1921,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps({"ok": True, "msg": "Controls unlocked"}), "application/json")
         if url.path == "/api/exp":
             return self.exp_post(body)
+        if url.path == "/api/sim":
+            try:
+                ok, msg = SIM.act(str(body.get("action", "")), body.get("preset", ""))
+            except ValueError:
+                return self.send(400, json.dumps({"ok": False, "msg": "Unknown sim action"}), "application/json")
+            return self.send(200 if ok else 409, json.dumps({"ok": ok, "msg": msg}), "application/json")
         if url.path == "/api/grid":
             try:
                 ok, msg = GRID.start(str(body.get("action", "")), body.get("slots", 40))
@@ -1977,6 +2057,20 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, json.dumps(GRID.result()), "application/json")
             except urllib.error.HTTPError as e:
                 return self.send(404 if e.code == 404 else 502, json.dumps({"error": "no capture yet" if e.code == 404 else f"relay {e.code}"}), "application/json")
+            except Exception as e:
+                return self.send(502, json.dumps({"error": describe_error(e)}), "application/json")
+        if url.path in ("/api/sim/status", "/api/sim/runs", "/api/sim/run"):
+            if url.path == "/api/sim/status":
+                return self.send(200, json.dumps(SIM.status()), "application/json")
+            try:
+                if url.path == "/api/sim/runs":
+                    return self.send(200, json.dumps(SIM.runs()), "application/json")
+                rid = (q.get("id") or [""])[0]
+                if not MOCK and not SIM_ID_RE.match(rid):
+                    return self.send(400, json.dumps({"error": "invalid run id"}), "application/json")
+                return self.send(200, json.dumps(SIM.run(rid), separators=(",", ":")), "application/json")
+            except urllib.error.HTTPError as e:
+                return self.send(404 if e.code == 404 else 502, json.dumps({"error": "no such run" if e.code == 404 else f"relay {e.code}"}), "application/json")
             except Exception as e:
                 return self.send(502, json.dumps({"error": describe_error(e)}), "application/json")
         if url.path == "/metrics":

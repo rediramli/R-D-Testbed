@@ -300,6 +300,27 @@ select, input { color: var(--ink); background: #ffffff; color-scheme: light; }
 .xtheory ul, .xtheory ol { margin: 6px 0 0; padding-left: 20px; }
 .xtheory li { margin: 3px 0; }
 .xtheory code { font: 13px var(--mono); background: #ffffff; padding: 1px 5px; border-radius: 0; }
+/* Experiment 16: simulated RAN (ns-O-RAN) */
+.smap { width: 100%; height: auto; display: block; background: #f7f9fb; border: 1px solid var(--line2); }
+.smap text { font: 600 11px var(--sans); fill: var(--ink); }
+.smap .off { fill: #ffffff; stroke: #8a96a3; stroke-dasharray: 3 2; }
+.sbar { display: flex; gap: 8px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.sbar input[type=range] { flex: 1 1 220px; }
+.sbar .fx { font-variant-numeric: tabular-nums; min-width: 120px; }
+.sleg { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12.5px; color: var(--muted); margin-top: 6px; }
+.sleg i { display: inline-block; width: 10px; height: 10px; margin-right: 5px; vertical-align: -1px; }
+.sev { list-style: none; margin: 0; padding: 0; max-height: 420px; overflow-y: auto; font-size: 13px; border: 1px solid var(--line2); }
+.sev li { display: grid; grid-template-columns: 62px 70px 1fr; gap: 6px; padding: 4px 8px; border-bottom: 1px solid #eef1f4; cursor: pointer; color: #9aa5b1; }
+.sev li.past { color: var(--ink); }
+.sev li.cur { background: #fff1d6; }
+.sev li .t { font-variant-numeric: tabular-nums; }
+.sev li .k { font: 600 11px var(--sans); text-transform: uppercase; letter-spacing: .04em; }
+.sev li.k-control .k, .sev li.k-decide .k { color: var(--rf); } .sev li.k-es .k { color: var(--warn); } .sev li.k-ack .k, .sev li.k-handover .k { color: var(--ok); }
+.scharts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.scharts svg { width: 100%; height: auto; display: block; }
+.scharts svg text { font: 11px var(--sans); fill: var(--muted); }
+.slog { font: 12px/1.35 var(--mono); background: #f7f9fb; border: 1px solid var(--line2); padding: 8px; max-height: 220px; overflow: auto; white-space: pre-wrap; margin: 0; }
+@media (max-width: 1250px) { .scharts { grid-template-columns: 1fr; } }
 @media (max-width: 1250px) { .xgrid2 { grid-template-columns: 1fr; } }
 @media (max-width: 900px) { .expwrap { grid-template-columns: 1fr; } .expnav { position: static; } .exppage { padding: 12px 12px 20px; } .xcfg { grid-template-columns: 1fr; } }
 /* Experiment 1b: resource grid (G3). DL blue / UL orange (validated pair, all-pairs CVD dE 24.7); energy = alpha. */
@@ -812,6 +833,72 @@ aside#drawer pre { background: #fbfcfd; font-size: 11.5px; }
               <li>Why does TCP lose more than UDP when the channel gets worse?</li>
             </ol>
           </div>
+        </div>
+      </div>
+      <div id="exp16" class="expmain" hidden>
+        <div class="xcard">
+          <h2>Experiment 16: An xApp in a closed loop (simulated RAN)</h2>
+          <p class="xsub">Watch an xApp at work: five simulated cells report KPM over E2 to a FlexRIC near-RT RIC; the energy-saving xApp decides which cell can be switched off,
+            hands its UEs to the best neighbour (RC handover control) and then switches the cell off (RC control). The RAN is an ns-3 simulation (ns-O-RAN) on the GPU PC; the RIC, E2 and the xApp are real.
+            Reading: <a href="https://github.com/rediramli/R-D-Testbed/blob/main/docs/experiments/EXP-16-nsoran-sim.md" target="_blank" rel="noopener">Experiment 16</a>.</p>
+        </div>
+        <div class="xgrid2">
+          <div class="xcard">
+            <h3>1. Run</h3>
+            <div class="xcfg">
+              <div><span class="lb">Simulator (GPU PC)</span><span class="fx" id="sSrc">–</span></div>
+              <div><label for="sPreset">Scenario</label><select id="sPreset"></select></div>
+              <div><label for="sRun">Run shown</label><select id="sRun"></select></div>
+              <div><span class="lb">State</span><span class="fx" id="sState">–</span></div>
+            </div>
+            <div class="xbtns">
+              <button id="sStart" type="button" disabled>Start run</button>
+              <button id="sStop" type="button" disabled>Stop run</button>
+              <span id="sMsg" class="xmsg" role="status"></span>
+            </div>
+            <p class="xnote">The simulation runs about 80 times slower than real time: one simulated second takes about 80 s, and the xApp's first decision came at 1.6-3.2 s of simulated time in our runs (2-5 min after Start).
+              While a run is active the page follows it; a finished run can be replayed at real speed with Play. One run at a time; the lecturer starts it (admin password in the toolbar).</p>
+          </div>
+          <div class="xcard">
+            <h3>2. What the xApp did</h3>
+            <ul class="sev" id="sEvents"></ul>
+            <p class="xnote">Grey: not yet reached at the time shown. Click an event to jump there. The RIC and xApp logs carry no time of their own; the relay stamps each line with the simulated time when it appears (runs it did not watch show "–").</p>
+          </div>
+        </div>
+        <div class="xgrid2">
+          <div class="xcard">
+            <h3>3. Cells and UEs</h3>
+            <svg class="smap" id="sMap" viewBox="0 0 600 420" role="img" aria-label="Map of the simulated cells and UEs"></svg>
+            <div class="sbar">
+              <button id="sPlay" type="button">Play</button>
+              <input id="sT" type="range" min="0" max="0" value="0" aria-label="Simulated time">
+              <span class="fx" id="sTLabel">t = –</span>
+              <label class="xmsg"><input id="sFollow" type="checkbox" checked> follow the live run</label>
+            </div>
+            <div class="sleg" id="sLegend"></div>
+            <p class="xnote"><b>How to read the map.</b> Squares are the 5G (NR) cells; a dashed square is a cell the xApp
+              switched off. The large circle is the LTE cell 1, a macro cell at the same site as cell 2 that covers the whole
+              area. Each dot is a UE (a phone) in the colour of the cell that serves it, with a line to that cell. Grey dots
+              are UEs served by LTE only, so their lines are long. Hover over a dot or a square for its numbers.</p>
+            <p class="xnote"><b>To see what the xApp did.</b> At the end of a run the map shows the state after the
+              decision. Clear "follow the live run", drag the slider to about t = 1.5 s (cell 2 is still a full square with
+              one UE) and press Play: at about 1.6 s that UE turns to another colour and its line moves to the new cell
+              (handover), and at about 1.7 s cell 2 becomes dashed (switch-off). The xApp switches off a cell with at most
+              one UE, after handing that UE to the neighbour with the best SINR.</p>
+          </div>
+          <div class="xcard">
+            <h3>4. Per cell at the time shown</h3>
+            <div class="xtable"><table><thead><tr><th>Cell</th><th>Type</th><th>State</th><th>UEs</th><th>DL PRB use</th><th>DL throughput</th><th>Power</th></tr></thead><tbody id="sCells"></tbody></table></div>
+            <p class="xnote">From the KPM reports the cells send every 0.1 s (DU report: PRB use, PDCP volume) and the scenario's energy model. Power is in the model's units per second. Cell 1 is the LTE anchor (EN-DC); cells 2-5 are the NR cells the xApp may switch off.</p>
+          </div>
+        </div>
+        <div class="xcard">
+          <h3>5. KPIs over simulated time</h3>
+          <div class="scharts" id="sCharts"></div>
+        </div>
+        <div class="xgrid2">
+          <div class="xcard"><h3>6. xApp log (latest lines)</h3><pre class="slog" id="sXlog"></pre></div>
+          <div class="xcard"><h3>7. RIC log (latest lines)</h3><pre class="slog" id="sRlog"></pre></div>
         </div>
       </div>
       <div id="exp1b" class="expmain" hidden>
@@ -1608,6 +1695,7 @@ const EXPS = [
   ["13", "Network identity: PLMN, TAC and subscriber provisioning", "planned"],
   ["14", "Core network procedures end to end", "planned"],
   ["15", "N2 control-plane flood and anomaly detection", "planned"],
+  ["16", "Simulated RAN: an xApp in a closed loop (ns-O-RAN)", "ready"],
 ];
 const XSTATE = {ready: "ready", proven: "proven", planned: ""};
 const STEP_LABEL = {"build": "Build config", "gnb-config": "Write gNB config", "gnb-restart": "Restart gNB",
@@ -1630,8 +1718,9 @@ function expNav() {
   }
 }
 function expShow() {
-  const one = expSel === "1" || expSel === "0", page = one || expSel === "1b";
-  $("exp1").hidden = expSel !== "1"; $("exp0").hidden = expSel !== "0"; $("exp1b").hidden = expSel !== "1b"; $("expOther").hidden = page;
+  const one = expSel === "1" || expSel === "0", page = one || expSel === "1b" || expSel === "16";
+  $("exp1").hidden = expSel !== "1"; $("exp0").hidden = expSel !== "0"; $("exp1b").hidden = expSel !== "1b"; $("exp16").hidden = expSel !== "16"; $("expOther").hidden = page;
+  if (expSel === "16" && typeof pollSim === "function") pollSim();
   expRows = []; if (one && typeof pollExpRows === "function" && latest) pollExpRows();
   if (expSel === "1b" && typeof pollGrid === "function") { gRender(); pollGrid(); }
   if (!page) {
@@ -1764,6 +1853,7 @@ async function pollExpRows() {
 }
 async function pollExp() {
   if (expSel === "1b") return pollGrid();
+  if (expSel === "16") return pollSim();
   if (expSel === "0") renderE0Config(); else renderE1Config();
   try { const r = await fetch("api/history?seconds=120", {cache: "no-store"}); if (r.ok) expHist = (await r.json()).rows; } catch (e) {}
   if (expSel === "0") { e1Tiles(expHist, "e0Tiles"); e1Chart(expHist, "e0Chart"); }
@@ -2212,6 +2302,170 @@ function renderShell(data) {
   if (!document.activeElement || !document.activeElement.closest || !document.activeElement.closest("#props")) renderProps();
 }
 document.querySelectorAll(".pbox").forEach(g => g.addEventListener("click", () => selectKey("box:" + g.dataset.k)));
+// Experiment 16: simulated RAN (ns-O-RAN + FlexRIC on the GPU PC) through /api/sim (sim relay).
+const S_COL = {1: "#5d6b7a", 2: "#1b5fa8", 3: "#2e8b3e", 4: "#b7791f", 5: "#8e44ad", 6: "#c8102e", 7: "#138d90"};
+const sCol = c => S_COL[c] || "#5d6b7a";
+let sStatus = null, sData = null, sRunId = "", sFetchedAt = 0, sIdx = 0, sPlayer = null, sBusy = false, sRunsAt = 0;
+function sMeta(m) {
+  if (!m) return "–";
+  const st = {starting: "starting", running: "running", done: "finished", stopped: "stopped", failed: "failed", lost: "ended unexpectedly"}[m.state] || m.state;
+  const res = m.result ? ` · ${m.result}` : "";
+  return `${st}${res}`;
+}
+async function pollSim() {
+  if (sBusy) return; sBusy = true;
+  try {
+    let st = null; try { const r = await fetch("api/sim/status", {cache: "no-store"}); if (r.ok) st = await r.json(); } catch (e) {}
+    sStatus = st || {available: false, reason: "No contact with the dashboard backend."};
+    const c = (latest && latest.controls) || {}, unlocked = !!adminKey && c.enabled, act = sStatus.active;
+    $("sSrc").textContent = !sStatus.available ? sStatus.reason : sStatus.mock ? "mock: a recorded run" : act ? `run ${act.id} active` : "ready";
+    const ps = $("sPreset"), pr = sStatus.presets || {};
+    if (ps.options.length !== Object.keys(pr).length) ps.innerHTML = Object.entries(pr).map(([k, v]) => `<option value="${esc(k)}">${esc(v)}</option>`).join("");
+    $("sStart").disabled = !(unlocked && sStatus.available && !act && !sStatus.mock);
+    $("sStop").disabled = !(unlocked && sStatus.available && act);
+    if (Date.now() - sRunsAt > 15000 || (act && !sRunId)) await sLoadRuns();
+    const want = act && $("sFollow").checked ? act.id : sRunId || (sStatus.latest && sStatus.latest.id) || "";
+    if (want && want !== sRunId) { sRunId = want; sData = null; $("sRun").value = want; }
+    const live = act && act.id === sRunId;
+    if (sRunId && (!sData || (live && Date.now() - sFetchedAt > 3500) || (sData.meta && ["starting", "running"].includes(sData.meta.state) && !live))) await sFetchRun();
+    const m = sData && sData.meta;
+    if (m) {
+      const rate = m.wall && sData.simNow ? m.wall / sData.simNow : null;
+      $("sState").textContent = `${sMeta(m)} · simulated ${fmt(sData.simNow, 1)} of ${m.simTime} s · ${fmtDur(m.wall)} wall` +
+        (live && rate ? ` · about ${fmtDur(Math.max(0, (m.simTime - sData.simNow) * rate))} left` : "");
+    } else $("sState").textContent = sRunId ? "loading…" : "no run yet";
+  } finally { sBusy = false; }
+}
+function fmtDur(s) { if (s === null || s === undefined) return "–"; s = Math.round(s); return s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`; }
+async function sLoadRuns() {
+  sRunsAt = Date.now();
+  try {
+    const r = await fetch("api/sim/runs", {cache: "no-store"}); if (!r.ok) return;
+    const runs = (await r.json()).runs || [], sel = $("sRun"), cur = sel.value;
+    sel.innerHTML = runs.map(m => `<option value="${esc(m.id)}">${esc(m.id)} · ${esc(m.preset || "")} · ${esc(sMeta(m))}</option>`).join("");
+    if (cur && runs.some(m => m.id === cur)) sel.value = cur;
+  } catch (e) {}
+}
+async function sFetchRun() {
+  const id = sRunId;
+  try {
+    const r = await fetch("api/sim/run?id=" + encodeURIComponent(id), {cache: "no-store"});
+    if (!r.ok || id !== sRunId) return;
+    const d = await r.json(), wasEnd = !sData || sIdx >= sData.t.length - 1;
+    sData = d; sFetchedAt = Date.now();
+    const n = d.t.length; $("sT").max = Math.max(0, n - 1);
+    const live = sStatus && sStatus.active && sStatus.active.id === id;
+    if ((live && $("sFollow").checked) || wasEnd && !sPlayer && live) sIdx = n - 1;
+    if (!live && !sPlayer && sIdx === 0) sIdx = n - 1;
+    sIdx = Math.min(sIdx, n - 1);
+    sRender();
+  } catch (e) {}
+}
+function sRender() {
+  const d = sData; if (!d) return;
+  const i = sIdx, t = d.t[i] ?? 0;
+  $("sT").value = i; $("sTLabel").textContent = `t = ${fmt(t, 1)} s (simulated)`;
+  sMap(d, i); sCells(d, i); sEvents(d, t); sCharts(d, i);
+  $("sXlog").textContent = (d.xappTail || []).join("\n"); $("sRlog").textContent = (d.ricTail || []).join("\n");
+}
+function sMap(d, i) {
+  const pts = [];
+  d.cells.forEach(c => { if (c.x !== null) pts.push([c.x, c.y]); });
+  d.ues.forEach(u => { if (u.x[i] !== null) pts.push([u.x[i], u.y[i]]); });
+  if (!pts.length) { $("sMap").innerHTML = '<text x="20" y="30">No positions yet (the simulation writes them every 0.1 s).</text>'; return; }
+  d.ues.forEach(u => u.x.forEach((x, k) => { if (x !== null) pts.push([x, u.y[k]]); }));   // fixed frame over the whole run
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const W = 600, H = 420, pad = 36, sc = Math.min((W - 2 * pad) / Math.max(1, x1 - x0), (H - 2 * pad) / Math.max(1, y1 - y0));
+  const X = x => pad + (x - x0) * sc, Y = y => H - pad - (y - y0) * sc;
+  const pos = {}; d.cells.forEach(c => { if (c.x !== null) pos[c.id] = [X(c.x), Y(c.y)]; });
+  let g = "";
+  d.ues.forEach(u => { const c = u.cell[i], p = pos[c]; if (u.x[i] !== null && p) g += `<line x1="${X(u.x[i]).toFixed(1)}" y1="${Y(u.y[i]).toFixed(1)}" x2="${p[0].toFixed(1)}" y2="${p[1].toFixed(1)}" stroke="${sCol(c)}" stroke-opacity=".35"/>`; });
+  d.cells.forEach(c => {
+    if (!pos[c.id]) return;
+    const [x, y] = pos[c.id], off = c.es[i] === 1, lte = c.kind === "lte";
+    if (lte) g += `<circle cx="${x}" cy="${y}" r="22" fill="none" stroke="${sCol(c.id)}" stroke-width="2"><title>Cell ${c.id} (LTE anchor)</title></circle><text x="${x + 24}" y="${y - 16}">LTE ${c.id}</text>`;
+    else g += `<rect x="${x - 9}" y="${y - 9}" width="18" height="18" ${off ? 'class="off"' : `fill="${sCol(c.id)}"`}><title>Cell ${c.id}${off ? " (switched off)" : ""}</title></rect><text x="${x + 12}" y="${y + 4}">${c.id}${off ? " off" : ""}</text>`;
+  });
+  d.ues.forEach(u => { if (u.x[i] !== null) g += `<circle cx="${X(u.x[i]).toFixed(1)}" cy="${Y(u.y[i]).toFixed(1)}" r="4.5" fill="${sCol(u.cell[i])}" stroke="#fff"><title>UE ${esc(u.imsi)} · cell ${u.cell[i]} · SINR ${fmt(u.sinr[i], 1)} dB</title></circle>`; });
+  $("sMap").innerHTML = g;
+  $("sLegend").innerHTML = d.cells.map(c => `<span><i style="background:${sCol(c.id)}"></i>cell ${c.id}${c.kind === "lte" ? " (LTE)" : ""}</span>`).join("") +
+    '<span>square: NR cell · dashed: switched off · dot: UE in the colour of its serving cell</span>';
+}
+function sCells(d, i) {
+  $("sCells").innerHTML = d.cells.map(c => {
+    const off = c.es[i] === 1;
+    return `<tr><td style="color:${sCol(c.id)};font-weight:700">${c.id}</td><td>${c.kind === "lte" ? "LTE" : "NR"}</td><td class="${off ? "warn" : "ok"}">${off ? "switched off" : "on"}</td>` +
+      `<td>${d.ues.filter(u => u.cell[i] === c.id).length}</td><td>${fmt(c.prbPct[i], 0)}${c.prbPct[i] !== null ? " %" : ""}</td>` +
+      `<td>${fmt(c.thrMbps[i], 1)}${c.thrMbps[i] !== null ? " Mbit/s" : ""}</td><td>${fmt(c.power[i], 1)}</td></tr>`;
+  }).join("");
+}
+function sEvents(d, t) {
+  const box = $("sEvents"), evs = d.events || [];
+  let cur = -1; evs.forEach((e, k) => { if (e.t !== null && e.t <= t + 1e-6) cur = k; });
+  box.innerHTML = evs.length ? evs.map((e, k) => `<li class="k-${esc(e.kind)}${e.t !== null && e.t <= t + 1e-6 ? " past" : ""}${k === cur ? " cur" : ""}" data-t="${e.t ?? ""}">` +
+    `<span class="t">${e.t === null ? "–" : fmt(e.t, 1) + " s"}</span><span class="k">${esc(e.kind)}</span><span>${esc(e.text)}</span></li>`).join("")
+    : '<li class="past"><span></span><span></span><span>No events yet.</span></li>';
+  box.querySelectorAll("li[data-t]").forEach(li => li.onclick = () => {
+    if (li.dataset.t === "") return;
+    const k = sData.t.findIndex(x => x >= Number(li.dataset.t) - 1e-6);
+    if (k >= 0) { $("sFollow").checked = false; sIdx = k; sRender(); }
+  });
+}
+function sChart(title, unit, series, ts, i, opt = {}) {
+  const W = 560, H = 170, L = 44, R = 10, T = 22, B = 22;
+  const vals = series.flatMap(s => s.v).filter(v => v !== null && v !== undefined && isFinite(v));
+  let lo = opt.min ?? (vals.length ? Math.min(...vals) : 0), hi = opt.max ?? (vals.length ? Math.max(...vals) : 1);
+  if (hi - lo < 1e-9) hi = lo + 1;
+  const tmax = Math.max(ts[ts.length - 1] || 0, 0.1);
+  const X = t => L + (W - L - R) * t / tmax, Y = v => H - B - (H - T - B) * (v - lo) / (hi - lo);
+  let g = `<text x="${L}" y="14" style="font-weight:600;fill:var(--ink)">${esc(title)}${unit ? " (" + esc(unit) + ")" : ""}</text>`;
+  for (const v of [lo, (lo + hi) / 2, hi]) g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#e3e8ed"/><text x="${L - 4}" y="${Y(v) + 4}" text-anchor="end">${fmt(v, Math.abs(hi - lo) < 10 ? 1 : 0)}</text>`;
+  g += `<text x="${W - R}" y="${H - 6}" text-anchor="end">${fmt(tmax, 1)} s</text><text x="${L}" y="${H - 6}">0</text>`;
+  for (const s of series) {
+    let dpath = "", pen = false;
+    s.v.forEach((v, k) => { if (v === null || v === undefined || !isFinite(v)) { pen = false; return; } dpath += `${pen ? "L" : "M"}${X(ts[k]).toFixed(1)},${Y(v).toFixed(1)}`; pen = true; });
+    if (dpath) g += `<path d="${dpath}" fill="none" stroke="${s.c}" stroke-width="${s.w || 1.6}"${s.dash ? ' stroke-dasharray="4 3"' : ""}><title>${esc(s.n)}</title></path>`;
+  }
+  g += `<line x1="${X(ts[i] || 0)}" x2="${X(ts[i] || 0)}" y1="${T}" y2="${H - B}" stroke="#c8102e" stroke-width="1"/>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">${g}</svg>`;
+}
+function sCharts(d, i) {
+  const nr = d.cells.filter(c => c.kind !== "lte");
+  const cs = k => d.cells.map(c => ({n: "cell " + c.id, c: sCol(c.id), v: c[k]}));
+  $("sCharts").innerHTML =
+    sChart("DL PRB use per cell", "%", nr.map(c => ({n: "cell " + c.id, c: sCol(c.id), v: c.prbPct})), d.t, i, {min: 0, max: 100}) +
+    sChart("DL throughput per cell", "Mbit/s", nr.map(c => ({n: "cell " + c.id, c: sCol(c.id), v: c.thrMbps})), d.t, i, {min: 0}) +
+    sChart("Power per cell (energy model)", "", cs("power"), d.t, i, {min: 0}) +
+    sChart("UE SINR at the serving cell", "dB", d.ues.map(u => ({n: "UE " + u.imsi, c: sCol(u.cell[u.cell.length - 1]), v: u.sinr, w: 1})), d.t, i);
+}
+$("sT").oninput = () => { $("sFollow").checked = false; sIdx = Number($("sT").value); sRender(); };
+$("sRun").onchange = () => { sRunId = $("sRun").value; sData = null; sIdx = 0; $("sFollow").checked = false; pollSim(); };
+$("sFollow").onchange = () => { if ($("sFollow").checked && sData) { sIdx = sData.t.length - 1; sRender(); } pollSim(); };
+$("sPlay").onclick = () => {
+  if (sPlayer) { clearInterval(sPlayer); sPlayer = null; $("sPlay").textContent = "Play"; return; }
+  if (!sData) return;
+  $("sFollow").checked = false;
+  if (sIdx >= sData.t.length - 1) sIdx = 0;
+  $("sPlay").textContent = "Pause";
+  sPlayer = setInterval(() => {   // real speed: one 0.1 s step every 100 ms
+    if (!sData || sIdx >= sData.t.length - 1) { clearInterval(sPlayer); sPlayer = null; $("sPlay").textContent = "Play"; return; }
+    sIdx++; sRender();
+  }, 100);
+};
+async function sPost(action) {
+  $("sMsg").textContent = "…"; $("sMsg").className = "xmsg";
+  try {
+    const r = await fetch("api/sim", {method: "POST", headers: {"Content-Type": "application/json", "X-Admin-Key": adminKey}, body: JSON.stringify({action, preset: $("sPreset").value})});
+    const d = await r.json();
+    $("sMsg").textContent = d.msg; $("sMsg").className = "xmsg " + (d.ok ? "ok" : "bad");
+    if (r.status === 401) { adminKey = ""; try { sessionStorage.removeItem("fctAdminKey"); } catch (e) {} renderControls(latest && latest.controls); }
+    if (d.ok && action === "start") { $("sFollow").checked = true; sRunId = ""; sData = null; sRunsAt = 0; }
+  } catch (e) { $("sMsg").textContent = "No contact with the dashboard backend."; $("sMsg").className = "xmsg bad"; }
+  pollSim();
+}
+$("sStart").onclick = () => sPost("start");
+$("sStop").onclick = () => sPost("stop");
 const PAGE_TITLE = {overview: "O-RAN view", kpi: "Performance (KPIs)", ue: "UE trace", exp: "Experiments"};
 const showPage0 = showPage;
 showPage = p => { showPage0(p); $("workTitle").textContent = PAGE_TITLE[p] || ""; };
