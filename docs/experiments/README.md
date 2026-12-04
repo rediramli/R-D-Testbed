@@ -46,6 +46,7 @@ Teaching material built on these experiments (theory, formulas, worked examples,
 | 13 | Network identity: PLMN, TAC and subscriber provisioning | PLMN yes; writing physical SIM cards needs hardware | Planned | |
 | 14 | Core network procedures end to end | yes | Planned | |
 | 15 | N2 control-plane flood and anomaly detection (isolated bench LAN only) | yes | Planned | |
+| 16 | Simulated RAN for xApp development: ns-O-RAN + FlexRIC (GPU PC, not the bench) | no RF; RAN simulated in ns-3 | First closed loop 2026-12-03: KPM from 5 simulated gNBs, xApp hands a UE over and switches a cell off over RC | [EXP-16](EXP-16-nsoran-sim.md) |
 
 The rfsim column is a first assessment, to be confirmed in each experiment's issue before work starts.
 Order (decided 2026-10-14): 0 (bench rerun), 0c, 0b, then 1 to 15 in order. Next: Experiment 2.

@@ -1,0 +1,95 @@
+# Experiment 16: Simulated RAN for xApp development (ns-O-RAN + FlexRIC)
+
+Status: **first closed loop done** 2026-12-03 on the GPU PC (vigneshPC, 10.42.0.92), not on the bench. Nothing is
+transmitted; the RAN is an ns-3 simulation.
+
+## Why
+xApps for the bench (Experiment 12 and the xApp follow-ups of Experiments 0, 1b and 15) need many runs with many
+cells and UEs, and a wrong control message must not disturb the bench. The bench has one gNB and one UE. ns-O-RAN
+simulates several cells and many UEs and talks real E2 to a real FlexRIC, so an xApp can be developed and trained
+there, then validated on the OAI bench (sim-to-real). This experiment checks that the simulator and its sample xApps
+run on our hardware.
+
+## Summary
+| Question | Answer |
+|---|---|
+| Does ns-O-RAN run on our hardware? | Yes, on vigneshPC (Core Ultra 9 285H, 16 cores, 62 GB, Ubuntu 24.04), CPU only, built in the home directory without sudo |
+| Does a full E2 closed loop work? | Yes: 5 simulated gNBs set up E2, the xApp subscribes to KPM on all 5, hands UE 6 from cell 2 to cell 3 and switches cell 2 off with RC; 6 CONTROL ACKs |
+| How fast? | Slower than real time: 20 simulated seconds did not finish in 240 s wall with KPM reports every 0.1 s from 5 nodes |
+| Can the bench RIC be used? | No: ns-O-RAN speaks E2AP v1.01, the bench FlexRIC (`d7a71285`) E2AP v3. It needs its own RIC build (below) |
+| Does it disturb the other users of vigneshPC? | No GPU use (Sionna not used); all three processes at nice 10; about 2 GB disk for sources and build |
+
+## Setup
+Everything is under `~/ric-taap/` of user `fssd` on vigneshPC.
+
+| Part | Version | Notes |
+|---|---|---|
+| [ns-O-RAN-flexric](https://github.com/Orange-OpenSource/ns-O-RAN-flexric) (Orange, RIC-TaaP) | `1398bb8` | submodules: `e2sim-kpmv3` `732d647`, `mmwave-LENA-oran` `3b4c4f10` (ns-3.42), `oran-interface` `95fba5a`, `src/nr` `35eeab6` |
+| FlexRIC | `f56d4487` (branch `oie-ric-taap-xapps`) | E2AP v1.01, KPM v3.00, RC v1.03, CCC v6.00 |
+| Compiler | gcc 13.3, cmake 3.28 | |
+
+System packages (installed by the lab admin, the only sudo step):
+`libsctp-dev libboost-dev swig libpcre2-dev libconfig-dev libxml2-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev`.
+
+Build (no sudo; `P=~/ric-taap/prefix`):
+
+```bash
+# asn1c: copy of the one FlexRIC uses on REDLAB (~/.local/asn1c); bin/asn1c is a wrapper that runs
+# asn1c.real -S <dir>/../share/asn1c "$@"
+cd ~/ric-taap/flexric && mkdir -p build && cd build
+cmake .. -DE2AP_VERSION=E2AP_V1 -DKPM_VERSION=KPM_V3_00 -DCMAKE_BUILD_TYPE=Release \
+  -DASN1C_EXEC=$HOME/ric-taap/asn1c/bin/asn1c
+make -j8 nearRT-RIC xapp_es_with_cell_util xapp_kpm_rc_Enhanced xapp_rf_reconfiguration
+# service-model .so files copied to ~/ric-taap/run/sm/; run/flexric.conf: NEAR_RIC_IP = 127.0.0.1, DB_DIR = /tmp/
+
+# e2sim into the home prefix instead of /usr/local
+cd ~/ric-taap/ns-O-RAN-flexric/e2sim-kpmv3/e2sim && mkdir -p build && cd build
+cmake .. -DDEV_PKG=1 -DLOG_LEVEL=2 -DCMAKE_INSTALL_PREFIX=$P -DCMAKE_INSTALL_LIBDIR=lib && make -j8 install
+
+# ns-3 with the O-RAN module
+cd ~/ric-taap/ns-O-RAN-flexric/mmwave-LENA-oran
+export CPLUS_INCLUDE_PATH=$P/include/e2sim:$P/include C_INCLUDE_PATH=$P/include/e2sim:$P/include \
+  LIBRARY_PATH=$P/lib LD_LIBRARY_PATH=$P/lib
+./ns3 configure --build-profile=optimized --disable-examples --disable-tests && ./ns3 build
+```
+
+Pitfalls met on the way: the recursive submodule clone fails on a broken nested submodule in `e2sim` (initialise the
+top level and `mmwave-LENA-oran` only); FlexRIC needs `ASN1C_EXEC` set explicitly once cmake has cached it as
+NOTFOUND; ns-3 needs `$P/include` as well as `$P/include/e2sim` (for `e2sim/e2sm_ccc.hpp`).
+
+Built scenarios: `Energy_saving_with_cell_utilization_scenario`, `Energy_Saving_with_load_balancing_scenario`,
+`scenario-zero`, `scenario-zero-with_parallel_loging`.
+
+## Method
+[`infra/exp/exp16-nsoran-es.sh`](../../infra/exp/exp16-nsoran-es.sh) (copied to `~/ric-taap/run/`) starts, at nice 10:
+
+1. `nearRT-RIC` on 127.0.0.1;
+2. the ns-3 scenario `Energy_saving_with_cell_utilization` (`--simTime`, `--indicationPeriodicity`);
+3. the Orange xApp `xapp_es_with_cell_util`.
+
+The xApp subscribes to KPM on every E2 node and keeps per-UE SINR of the serving and neighbour cells (5 reports per
+decision). When a cell meets its switch-off condition it picks, for each UE there, the neighbour with the best SINR
+(at least -10 dB), sends an RC handover control, then an RC control that switches the cell off.
+The script waits for the simulation or the wall-clock limit, stops the three processes by PID, and gives PASS when
+every E2 node was subscribed and at least one handover and one switch-off were sent and acknowledged.
+
+## Runs
+| Run | simTime, report period | Result |
+|---|---|---|
+| [20261203T104701Z](data/nsoran-es-20261203T104701Z/) | 20 s, 0.1 s | Closed loop: 5 E2 setups, 5 KPM subscriptions; UE 6 handed from cell 2 (SINR 6 dB) to cell 3 (5 dB; cell 5 at -6 dB not chosen); cell 2 switched off; 6 CONTROL ACKs. Stopped at 240 s wall before the simulation ended. Run with the earlier script, whose cleanup left the xApp running (fixed: PID-based cleanup) |
+| [20261204T033621Z](data/nsoran-es-20261204T033621Z/) | 20 s, 0.5 s | **PASS** with `exp16-nsoran-es.sh`: 5 E2 setups, 5 subscriptions, 1 handover, 1 switch-off, 6 CONTROL ACKs. Still stopped at 300 s wall before the simulation ended. The xApp ignores SIGTERM and is stopped by the script's SIGKILL; no process left |
+
+## Findings
+1. **The loop KPM -> xApp decision -> RC control works end to end** with a real FlexRIC and a real xApp; only the RAN
+   is simulated. This is the same loop the bench xApps will use.
+2. **Slower than real time.** 20 simulated seconds take more than 240 s with reports every 0.1 s, and still more
+   than 300 s with 0.5 s, so the report period is not the main cost. Next: measure where ns-3 spends the time
+   (UE count, logging to `ns3.log`, about 760 kB per run) before long runs.
+3. **Two RICs.** The simulator needs FlexRIC with E2AP v1; the bench runs E2AP v3. An xApp moved from the simulator
+   to the bench has to be rebuilt against the bench FlexRIC, and the KPM measurement names and RC control styles
+   checked against what the OAI E2 agent offers.
+
+## Next
+- Run the other two Orange xApps (`xapp_kpm_rc_Enhanced`, `xapp_rf_reconfiguration`) and the load-balancing scenario.
+- Port the energy-saving logic to the bench FlexRIC (Experiment 12) and compare the decisions it takes on the OAI bench.
+- Log energy and throughput per run (`EnergyConsumptionPrint` output of the scenario) to measure what the switch-off saves.
