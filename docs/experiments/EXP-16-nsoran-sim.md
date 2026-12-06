@@ -80,7 +80,8 @@ every E2 node was subscribed and at least one handover and one switch-off were s
 | [20261204T033621Z](data/nsoran-es-20261204T033621Z/) | 20 s, 0.5 s | **PASS** with `exp16-nsoran-es.sh`: 5 E2 setups, 5 subscriptions, 1 handover, 1 switch-off, 6 CONTROL ACKs. Still stopped at 300 s wall before the simulation ended. The xApp ignores SIGTERM and is stopped by the script's SIGKILL; no process left |
 | 20261204T044109Z (on vigneshPC) | 5 s, 0.1 s | **PASS**, first run with its own directory: ns-3 finished 5 s in 405 s wall (81x slower than real time). UE 6 handed to cell 3 at 1.62 s, cell 2 off at 1.70 s. The mock data of the dashboard page |
 | 20261204T093923Z (on vigneshPC) | 5 s, 0.1 s (`es-5s`) | **PASS**, first run started from the dashboard, 458 s wall. KPM subscriptions at 0.2 s sim (13 s wall); cell 2 marked for shutdown at 1.2 s (103 s wall), target not yet chosen (fewer than 5 neighbour SINR reports); at 1.6 s (133 s wall) target cell 3 (5 dB; cell 5 at -3.2 dB), handover of UE 6 and switch-off of cell 2; ns-3 handover at 1.61 s, cell 2 off at 1.70 s. Power of the NR cells 7950 -> 6654 model units (-16 %), DL throughput 85.7 -> 82.7 Mbit/s (-3.5 %), cell 3 PRB use 57 -> 65 % with 7 UEs (averages over 0.3-1.6 s and 1.8-4.9 s) |
-| 20261204T095117Z (on vigneshPC) | 5 s, 0.1 s (`es-5s`) | **PASS**, 417 s wall, from the dashboard: the same decisions at the same simulated times as 093923Z |
+| 20261204T095117Z (on vigneshPC) | 5 s, 0.1 s (`es-5s`) | **PASS**, 417 s wall, from the dashboard: the same decisions at the same simulated times as 093923Z, but other KPIs after them: power -20 %, DL throughput -11 % |
+| 20261206T081742Z (on vigneshPC) | 5 s, 0.1 s (`es-5s`) | **PASS**, 412 s wall, started by hand with the preset's settings and followed by the relay: the same decisions and times again (marked 1.2 s, controls 1.6 s, handover 1.62 s, off 1.70 s); power -21 %, DL throughput -11 % |
 
 ## Dashboard page
 Experiments, 16 on the dashboard shows a run live or replays a finished one:
@@ -119,17 +120,27 @@ are kept. Without the relay, `MOCK=1 python3 app.py` replays run 20261204T044109
 3. **Two RICs.** The simulator needs FlexRIC with E2AP v1; the bench runs E2AP v3. An xApp moved from the simulator
    to the bench has to be rebuilt against the bench FlexRIC, and the KPM measurement names and RC control styles
    checked against what the OAI E2 agent offers.
-4. **Same settings, same run.** The three 5 s runs (044109Z, 093923Z, 095117Z) took the same decisions at the same
-   simulated times (handover 1.6 s, switch-off 1.7 s): the scenario uses a fixed random seed. The 3.2 s of the first
-   run came with `--simTime=20`, a different setting (an earlier note here said "same settings"; corrected). Varied
-   runs need a different seed.
+4. **Same decisions, different KPIs after them.** The four 5 s runs (044109Z, 093923Z, 095117Z, 081742Z) took the
+   same decisions at the same simulated times (marked 1.2 s, handover 1.6 s, switch-off 1.7 s), and their KPIs agree
+   until the decision. After it they differ (finding 6). Likely cause: ns-3 runs about 80x slower than real time and
+   the RC controls arrive at a simulated time that depends on wall-clock timing, so the run after the decision is not
+   repeatable even with the scenario's fixed random seed. The 3.2 s of the first run came with `--simTime=20`, a
+   different setting (an earlier note here said "same settings"; corrected). Compare runs over several repetitions,
+   not one.
 5. **The switch-off rule is a placeholder.** Despite its name, the xApp does not use PRB use or throughput: a cell is
    a candidate when it has at most one UE (`numOfConnectedUEs <= 1`, commented "Example criteria",
    `xapp_es_with_cell_util.c` line 1041). Cell 2 has one UE (UE 6), so it is always chosen. A real rule (PRB use,
    load of the target after the handover) is the first thing to change.
-6. **What the switch-off saves.** In run 093923Z the NR cells used 16 % less power after cell 2 went off while total
-   DL throughput fell 3.5 %; cell 3 took UE 6 and went from 57 to 65 % PRB use. Power is in the units of the
-   scenario's energy model, comparable between runs only.
+6. **What the switch-off saves.** Mean over 0.3-1.6 s against 1.8-4.9 s of simulated time, NR cells 2-5:
+
+   | Run | Power | DL throughput |
+   |---|---|---|
+   | 093923Z | 7950 -> 6654 (-16 %) | 85.6 -> 82.8 Mbit/s (-3 %) |
+   | 095117Z | 7950 -> 6388 (-20 %) | 85.6 -> 76.2 Mbit/s (-11 %) |
+   | 081742Z | 7950 -> 6269 (-21 %) | 85.6 -> 75.9 Mbit/s (-11 %) |
+
+   So switching off cell 2 saves 16-21 % of the power for 3-11 % of the DL throughput; cell 3 takes UE 6 (7 UEs).
+   Power is in the units of the scenario's energy model, comparable between runs only.
 7. **The xApp's timeout counts wall time.** `SHUTDOWN_TIMEOUT_SEC = 30` uses `time(NULL)`; with ns-3 about 80x
    slower than real time that is only about 0.4 s of simulated time. Use the indication count or the KPM timestamp
    instead when the logic moves to the bench.
