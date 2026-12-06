@@ -275,6 +275,7 @@ class State:
                 out["errors"][name] = describe_error(e)
         out["ran"] = self._ran_metrics(out["pods"])
         out["controls"] = self._controls()
+        out["flexric"] = get_flexric_status()
         return out
 
     def _controls(self):
@@ -346,6 +347,40 @@ def describe_error(e):
 
 def now_iso():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def get_flexric_status():
+    """Get FlexRIC / Near-RT RIC status."""
+    import subprocess
+    import os
+    try:
+        # Check if nearRT-RIC process is running on this host
+        result = subprocess.run(
+            ["pgrep", "-f", "nearRT-RIC"],
+            capture_output=True, text=True, timeout=5
+        )
+        ric_running = result.returncode == 0 and result.stdout.strip()
+        
+        # Try to read config if available
+        config_path = os.environ.get("FLEXRIC_CONF", "/usr/local/etc/flexric/flexric.conf")
+        config_content = "N/A"
+        try:
+            with open(config_path) as f:
+                config_content = "exists"
+        except:
+            pass
+        
+        return {
+            "ric_status": "running" if ric_running else "stopped",
+            "ric_pids": ric_running.split() if ric_running else [],
+            "config": config_path,
+            "config_available": config_content != "N/A",
+            "e2_connections": [],  # Would need E2 agent integration
+            "xapps": [],  # Would need xApp database query
+            "timestamp": now_iso()
+        }
+    except Exception as e:
+        return {"error": str(e), "ric_status": "unknown"}
 
 
 def mock_state():
@@ -1672,6 +1707,185 @@ CONTROL = Control()
 RESULTS = Results(os.environ.get("RESULTS_FILE", "/tmp/fct-dash-results.json" if MOCK else "/data/results.json"))
 
 
+# ---- Experiment 1b (G2): resource grid captures through the grid relay on the RAN host --------------------------------
+GRID_URL = os.environ.get("GRID_URL", "http://10.42.0.1:8094").rstrip("/")
+GRID_TOKEN_FILE = os.environ.get("GRID_TOKEN_FILE", "/etc/fct-dash/grid/token")
+# Mock mode answers with the bench captures of 2026-11-03 (stage G1) from the repository.
+GRID_MOCK = {"snapshot": "docs/experiments/data/bench-grid-20261103T064844Z/dl.json",
+             "dl": "docs/experiments/data/bench-grid-20261103T064844Z/dl.json",
+             "ul": "docs/experiments/data/bench-grid-20261103T064844Z/ul.json",
+             "idle": "docs/experiments/data/bench-grid-20261103T064844Z/idle.json",
+             "ra": "docs/experiments/data/bench-grid-ra-20261103T063206Z/ra.json"}
+
+
+class Grid:
+    """Snapshots and random-access captures of the gNB resource grid (PRB x symbol per slot)."""
+
+    def __init__(self):
+        self.mock_job = {"state": "idle", "kind": None, "error": None, "since": 0.0}
+        self.mock_last, self.mock_at = None, None
+
+    def prb(self):
+        """Carrier width from the profile relay, or None when it is not known (then no capture: 273 PRB aborts the gNB)."""
+        p = CONTROL.profile_state()
+        q = (p.get("profiles") or {}).get(p.get("current")) or {}
+        return q.get("prb")
+
+    def relay(self, path, body=None, timeout=3.0):
+        req = urllib.request.Request(GRID_URL + path)
+        if body is not None:
+            with open(GRID_TOKEN_FILE) as f:
+                token = f.read().strip()
+            req = urllib.request.Request(GRID_URL + path, data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json", "X-Relay-Token": token})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+
+    def status(self):
+        if MOCK:
+            j = self.mock_job
+            if j["state"] == "running" and time.time() - j["since"] > 1.5:
+                j.update(state="done"); self.mock_last = j["kind"]; self.mock_at = now_iso()
+            return {"available": True, "tracer": True, "reason": None, "prb": self.prb(), "mock": True,
+                    "job": {k: j[k] for k in ("state", "kind", "error")},
+                    "last": {"kind": self.mock_last, "time_utc": self.mock_at} if self.mock_last else None}
+        if not os.path.exists(GRID_TOKEN_FILE):
+            return {"available": False, "reason": "Grid relay token not installed (MODE=apply bash infra/dash/grid.sh)"}
+        try:
+            d = self.relay("/grid/status", timeout=1.5)
+        except Exception as e:
+            return {"available": False, "reason": "Grid relay: " + describe_error(e)}
+        return {"available": True, "tracer": d.get("tracer"), "reason": d.get("reason"), "prb": self.prb(),
+                "job": d.get("job"), "last": d.get("last")}
+
+    def start(self, action, slots):
+        """action snapshot | ra. Returns (ok, message). A random access capture starts the UE itself."""
+        ready = lambda role: any(p["cluster"] == "ran" and p["role"] == role and p["state"] == "running"
+                                 for p in STATE.snapshot()["pods"])
+        if action not in ("snapshot", "ra"):
+            raise ValueError("unknown grid action")
+        slots = max(20, min(80, int(slots)))
+        if self.prb() is None:
+            return False, "Carrier width unknown (profile relay not available or switching); no capture, it could abort the gNB above 106 PRB."
+        if action == "ra" and not MOCK:
+            if not ready("gnb"):
+                return False, "Start the gNB first."
+            if ready("ue") or any(p["cluster"] == "ran" and p["role"] == "ue" for p in STATE.snapshot()["pods"]):
+                return False, "Stop the UE first (UE Stop) and wait until it has gone; the capture then starts it and records its attach."
+        if MOCK:
+            self.mock_job.update(state="running", kind=action, error=None, since=time.time())
+            return True, "Capture running (mock: a bench capture of 2026-11-03)."
+        try:
+            self.relay("/grid/capture", {"kind": action, "slots": slots, "prb": self.prb(), "wait": 90}, timeout=5)
+        except urllib.error.HTTPError as e:
+            try:
+                why = json.loads(e.read()).get("error")
+            except Exception:
+                why = None
+            return False, {401: "Grid relay refused the dashboard token."}.get(e.code, f"Grid relay: {why or e.code}")
+        except Exception as e:
+            return False, "Grid relay not reachable: " + describe_error(e)
+        if action == "snapshot":
+            return True, f"Capturing {slots} slots ({slots // 2} ms of radio time)."
+        ok, msg = CONTROL.act("ue-start")
+        return ok, ("Capture armed; the UE is starting. Its random access appears within about 30 s." if ok
+                    else "Capture armed, but the UE did not start: " + msg)
+
+    def result(self):
+        if MOCK:
+            self.status()              # finishes a mock job that has run long enough
+            name = self.mock_last or "snapshot"
+            if name == "snapshot":     # the bench capture that matches the mock speed test now running
+                m = CONTROL.mock
+                f_name = "dl" if m.get("speedtest-dl-udp") or m.get("speedtest-dl") else "ul" if m.get("speedtest-ul-udp") or m.get("speedtest-ul") else "idle"
+            else:
+                f_name = name
+            with open(os.path.join(HERE, GRID_MOCK.get(f_name, GRID_MOCK["snapshot"].replace("dl.json", f_name + ".json")))) as f:
+                d = json.load(f)
+            d["kind"] = name
+            for g in d["grids"]:
+                g["db"] = [[int(round(v)) for v in r] for r in g["db"]]
+            return d
+        return self.relay("/grid/result", timeout=10)
+
+
+GRID = Grid()
+
+
+# ---- Experiment 16: simulated RAN (ns-O-RAN + FlexRIC) through the sim relay on the GPU PC --------------------------
+SIM_URL = os.environ.get("SIM_URL", "http://10.42.0.92:8095").rstrip("/")
+SIM_TOKEN_FILE = os.environ.get("SIM_TOKEN_FILE", "/etc/fct-dash/sim/token")
+SIM_ID_RE = re.compile(r"^\d{8}T\d{6}Z$")
+# Mock mode replays one recorded run from the repository (sim-relay.py output saved as JSON).
+SIM_MOCK = os.environ.get("SIM_MOCK", "docs/experiments/data/nsoran-es-dashboard.json")
+
+
+class Sim:
+    """Start/stop fixed simulation presets and read runs (cells, UEs, xApp events) from the sim relay."""
+
+    def relay(self, path, body=None, timeout=3.0):
+        req = urllib.request.Request(SIM_URL + path)
+        if body is not None:
+            with open(SIM_TOKEN_FILE) as f:
+                token = f.read().strip()
+            req = urllib.request.Request(SIM_URL + path, data=json.dumps(body).encode(), method="POST",
+                                         headers={"Content-Type": "application/json", "X-Relay-Token": token})
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+
+    def mock(self):
+        with open(os.path.join(HERE, SIM_MOCK)) as f:
+            return json.load(f)
+
+    def status(self):
+        if MOCK:
+            m = self.mock()["meta"]
+            return {"available": True, "mock": True, "active": None, "latest": m,
+                    "presets": {"es-5s": "Energy saving, 5 s simulated (about 7 min)"}}
+        if not os.path.exists(SIM_TOKEN_FILE):
+            return {"available": False, "reason": "Sim relay token not installed (MODE=apply bash infra/dash/sim.sh)"}
+        try:
+            d = self.relay("/sim/status", timeout=2)
+        except Exception as e:
+            return {"available": False, "reason": "Sim relay (GPU PC): " + describe_error(e)}
+        d["available"] = True
+        return d
+
+    def runs(self):
+        if MOCK:
+            return {"runs": [self.mock()["meta"]]}
+        return self.relay("/sim/runs", timeout=3)
+
+    def run(self, rid):
+        if MOCK:
+            return self.mock()
+        return self.relay("/sim/run?id=" + rid, timeout=10)
+
+    def act(self, action, preset):
+        """action start | stop. Returns (ok, message)."""
+        if action not in ("start", "stop"):
+            raise ValueError("unknown sim action")
+        if MOCK:
+            return False, "Mock mode: the recorded run is shown; nothing is started."
+        try:
+            d = self.relay("/sim/" + action, {"preset": str(preset)} if action == "start" else {}, timeout=10)
+        except urllib.error.HTTPError as e:
+            try:
+                why = json.loads(e.read()).get("error")
+            except Exception:
+                why = None
+            return False, {401: "Sim relay refused the dashboard token.", 403: "Sim relay does not accept this host."}.get(
+                e.code, f"Sim relay: {why or e.code}")
+        except OSError as e:
+            return False, "Sim relay not reachable: " + describe_error(e)
+        if action == "stop":
+            return True, "Stopping the run; the processes are gone within a few seconds."
+        return True, f"Run {d.get('id') or ''} started. The first E2 messages come after about 10 s, the xApp's first decision after about 2-5 min."
+
+
+SIM = Sim()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "fct-dash/0.3"
 
@@ -1689,7 +1903,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         url = urllib.parse.urlparse(self.path)
-        if url.path not in ("/api/control", "/api/exp"):
+        if url.path not in ("/api/control", "/api/exp", "/api/grid", "/api/sim"):
             return self.send(404, "Not found", "text/plain")
         try:
             length = min(int(self.headers.get("Content-Length") or 0), 4096)
@@ -1707,6 +1921,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200, json.dumps({"ok": True, "msg": "Controls unlocked"}), "application/json")
         if url.path == "/api/exp":
             return self.exp_post(body)
+        if url.path == "/api/sim":
+            try:
+                ok, msg = SIM.act(str(body.get("action", "")), body.get("preset", ""))
+            except ValueError:
+                return self.send(400, json.dumps({"ok": False, "msg": "Unknown sim action"}), "application/json")
+            return self.send(200 if ok else 409, json.dumps({"ok": ok, "msg": msg}), "application/json")
+        if url.path == "/api/grid":
+            try:
+                ok, msg = GRID.start(str(body.get("action", "")), body.get("slots", 40))
+            except (ValueError, TypeError):
+                return self.send(400, json.dumps({"ok": False, "msg": "Unknown grid action"}), "application/json")
+            return self.send(200 if ok else 409, json.dumps({"ok": ok, "msg": msg}), "application/json")
         try:
             ok, msg = CONTROL.act(str(body.get("action", "")))
         except ValueError:
@@ -1744,6 +1970,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, f.read(), "text/html; charset=utf-8")
         if url.path == "/api/state":
             return self.send(200, json.dumps(STATE.snapshot()), "application/json")
+        if url.path == "/api/flexric":
+            return self.send(200, json.dumps(get_flexric_status()), "application/json")
         if url.path == "/api/logs":
             cluster = (q.get("cluster") or [""])[0]
             pod = (q.get("pod") or [""])[0]
@@ -1822,6 +2050,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, buf.getvalue(), "text/csv; charset=utf-8")
             return self.send(200, json.dumps({"persistent": RESULTS.persistent, "recordSeconds": RECORD_SECONDS,
                                               "rows": rows}), "application/json")
+        if url.path == "/api/grid/status":
+            return self.send(200, json.dumps(GRID.status()), "application/json")
+        if url.path == "/api/grid/result":
+            try:
+                return self.send(200, json.dumps(GRID.result()), "application/json")
+            except urllib.error.HTTPError as e:
+                return self.send(404 if e.code == 404 else 502, json.dumps({"error": "no capture yet" if e.code == 404 else f"relay {e.code}"}), "application/json")
+            except Exception as e:
+                return self.send(502, json.dumps({"error": describe_error(e)}), "application/json")
+        if url.path in ("/api/sim/status", "/api/sim/runs", "/api/sim/run"):
+            if url.path == "/api/sim/status":
+                return self.send(200, json.dumps(SIM.status()), "application/json")
+            try:
+                if url.path == "/api/sim/runs":
+                    return self.send(200, json.dumps(SIM.runs()), "application/json")
+                rid = (q.get("id") or [""])[0]
+                if not MOCK and not SIM_ID_RE.match(rid):
+                    return self.send(400, json.dumps({"error": "invalid run id"}), "application/json")
+                return self.send(200, json.dumps(SIM.run(rid), separators=(",", ":")), "application/json")
+            except urllib.error.HTTPError as e:
+                return self.send(404 if e.code == 404 else 502, json.dumps({"error": "no such run" if e.code == 404 else f"relay {e.code}"}), "application/json")
+            except Exception as e:
+                return self.send(502, json.dumps({"error": describe_error(e)}), "application/json")
         if url.path == "/metrics":
             return self.send(200, metrics_text(), "text/plain; version=0.0.4; charset=utf-8")
         if url.path == "/healthz":
