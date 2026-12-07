@@ -153,3 +153,22 @@ are kept. Without the relay, `MOCK=1 python3 app.py` replays run 20261204T044109
 - Run the other two Orange xApps (`xapp_kpm_rc_Enhanced`, `xapp_rf_reconfiguration`) and the load-balancing scenario.
 - Port the energy-saving logic to the bench FlexRIC (Experiment 12) and compare the decisions it takes on the OAI bench.
 - Log energy and throughput per run (`EnergyConsumptionPrint` output of the scenario) to measure what the switch-off saves.
+- Gate the switch-off on handover completion (the UE seen under the target cell in a later KPM report), not on the
+  control ACK; raised with the authors as
+  [Orange-OpenSource/ns-O-RAN-flexric#56](https://github.com/Orange-OpenSource/ns-O-RAN-flexric/issues/56).
+- Make the switch-off rule a policy (threshold set from outside, the A1 idea of [1], section IX-A2) instead of the
+  hard-coded `numOfConnectedUEs <= 1`.
+- Run the energy-saving xApp together with a mobility xApp (`xapp_kpm_rc_Enhanced`) and look for the direct and
+  indirect conflicts described in [1], section VIII: both send handover controls.
+
+## References
+1. C. A. O. Rauber, M. A. Habibi, X. Costa-Pérez, M. Di Renzo, M. Debbah, H. D. Schotten, "Exploring the
+   Capabilities of xApps in O-RAN: From Conceptualization to Practical Implementation", IEEE Open Journal of the
+   Communications Society, vol. 7, 2026, doi:[10.1109/OJCOMS.2026.3728866](https://doi.org/10.1109/OJCOMS.2026.3728866),
+   open access [hal-05746868](https://hal.science/hal-05746868v1) (CC BY 4.0). Background on xApps, the near-RT RIC,
+   its APIs and E2SM, and xApp conflict mitigation; their testbed (srsRAN, O-RAN SC RIC, a read-only KPI Monitoring
+   xApp) stops where this experiment starts, at control. Note: section VII says FlexRIC supports "only offline data
+   processing" because it stores to SQLite; the xApp here receives KPM through callbacks and acts on it at once, the
+   SQLite database is only a log.
+2. OpenRAN Gym, an open toolbox for O-RAN research and the reference this experiment follows: <https://openrangym.com/>.
+3. Orange, ns-O-RAN-flexric (RIC-TaaP): <https://github.com/Orange-OpenSource/ns-O-RAN-flexric>.
